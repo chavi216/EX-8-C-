@@ -1,0 +1,120 @@
+@host = http://localhost:5051
+# תאריך החזרה חוקי: בין מחר ל-14 ימים מהיום
+@dueDate = {{$datetime "yyyy-MM-dd" 3 d}}
+
+### ===== חלק א: רשימת פריטים (כולל IsOutOfStock) =====
+GET {{host}}/api/items
+
+### ===== חלק א: השאלות פעילות (כולל IsLate) =====
+GET {{host}}/api/loans/active
+
+
+### ===== חלק ד: שני PUT עם אותה גרסה - 200 ואז 409 =====
+
+# @name getItem
+GET {{host}}/api/items/1
+
+### PUT ראשון עם ה-rowVersion שקיבלנו -> 200 (ה-rowVersion במסד משתנה)
+PUT {{host}}/api/items/1
+Content-Type: application/json
+
+{
+  "name": "כיסא מתקפל",
+  "totalQuantity": 125,
+  "depositPerUnit": 5.00,
+  "rowVersion": "{{getItem.response.body.$.rowVersion}}"
+}
+
+### PUT שני עם אותה גרסה ישנה -> 409 + הערכים העדכניים מהמסד
+PUT {{host}}/api/items/1
+Content-Type: application/json
+
+{
+  "name": "כיסא מתקפל - מתנדב שני",
+  "totalQuantity": 130,
+  "depositPerUnit": 6.00,
+  "rowVersion": "{{getItem.response.body.$.rowVersion}}"
+}
+
+### הורדת כמות כוללת מתחת למה שמושאל כרגע -> 400 (מושאלים 8 שולחנות)
+# @name getTable
+GET {{host}}/api/items/2
+
+###
+PUT {{host}}/api/items/2
+Content-Type: application/json
+
+{
+  "name": "שולחן מתקפל 180 ס\"מ",
+  "totalQuantity": 5,
+  "depositPerUnit": 40.00,
+  "rowVersion": "{{getTable.response.body.$.rowVersion}}"
+}
+
+
+### ===== חלק ג: השאלה שנכשלת בגלל חבר חסום (חבר 5) -> 400 =====
+POST {{host}}/api/loans
+Content-Type: application/json
+
+{
+  "memberId": 5,
+  "dueDate": "{{dueDate}}",
+  "items": [ { "itemId": 1, "quantity": 10 } ]
+}
+
+### תאריך החזרה לא חוקי (היום) -> 400
+POST {{host}}/api/loans
+Content-Type: application/json
+
+{
+  "memberId": 1,
+  "dueDate": "{{$datetime "yyyy-MM-dd"}}",
+  "items": [ { "itemId": 1, "quantity": 10 } ]
+}
+
+### יותר יחידות ממה שזמין -> 400, ושום דבר לא נשמר
+POST {{host}}/api/loans
+Content-Type: application/json
+
+{
+  "memberId": 1,
+  "dueDate": "{{dueDate}}",
+  "items": [ { "itemId": 1, "quantity": 5 }, { "itemId": 6, "quantity": 3 } ]
+}
+
+
+### ===== חלק ג+ד: השאלה תקינה (חבר ותיק - 10% הנחה) -> 201 =====
+# 10 כיסאות * 5 + מיחם 150 = 200, פחות 10% = 180
+# @name newLoan
+POST {{host}}/api/loans
+Content-Type: application/json
+
+{
+  "memberId": 1,
+  "dueDate": "{{dueDate}}",
+  "items": [ { "itemId": 1, "quantity": 10 }, { "itemId": 3, "quantity": 1 } ]
+}
+
+### המיחם האחרון כבר יצא -> 400 (אין מספיק יחידות)
+# (כששתי בקשות מגיעות באותו רגע, השנייה מקבלת 409 - ראו README)
+POST {{host}}/api/loans
+Content-Type: application/json
+
+{
+  "memberId": 4,
+  "dueDate": "{{dueDate}}",
+  "items": [ { "itemId": 3, "quantity": 1 } ]
+}
+
+
+### ===== חלק ג: החזרת השאלה -> 200 =====
+POST {{host}}/api/loans/{{newLoan.response.body.$.loanId}}/return
+
+### החזרה שנייה של אותה השאלה -> 400 (היא כבר לא Active)
+POST {{host}}/api/loans/{{newLoan.response.body.$.loanId}}/return
+
+### החזרת השאלה 2 מנתוני הדוגמה -> 200, הכיסאות/שולחנות/מיחם חוזרים למלאי
+POST {{host}}/api/loans/2/return
+
+### השאלה שלא קיימת -> 404
+POST {{host}}/api/loans/999/return
